@@ -1,7 +1,8 @@
 /*
  * rm_cab_concat.c
  *
- * Concatenated repeated RM(1,m) outer code + CAB AG list-decoded inner code.\n * The CAB AG implementation below is retained as the inner decoder.
+ * Concatenated repeated RM(1,m) outer code + CAB AG list-decoded inner code.
+ * The CAB AG implementation below is retained as the inner decoder.
  * List decoder (Guruswami-Sudan type, multiplicity s, z-degree l) for the one-point
  * AG code on  C: y^64 + y = x^5  over GF(2^12)   (genus 126, 20224 affine points).
  *   pole orders at Q_inf: x -> 64, y -> 5, basis y^i x^j (0<=j<=4), weight 5i+64j.
