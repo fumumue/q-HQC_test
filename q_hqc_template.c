@@ -282,11 +282,14 @@ static void horner_avx2(const gf *cur, gf *quo, int len, int Dp, const MT *mt, g
     for (int v = 0; v < nv; ++v) acc[v] = _mm256_setzero_si256();
     for (int t = len - 1; t >= 0; --t) {
         const gf *rw = cur + (size_t)t * Dp;
-        gf *qo = quo + (size_t)(t - 1) * Dp;
         for (int v = 0; v < nv; ++v) {
             __m256i a = _mm256_xor_si256(mulv(acc[v], T, m0f), _mm256_loadu_si256((const __m256i *)(rw + 16 * v)));
             acc[v] = a;
-            if (t >= 1) _mm256_storeu_si256((__m256i *)(qo + 16 * v), a);
+            /* Do not form quo - Dp when t == 0: that pointer is outside the object. */
+            if (t >= 1) {
+                gf *qo = quo + (size_t)(t - 1) * Dp;
+                _mm256_storeu_si256((__m256i *)(qo + 16 * v), a);
+            }
         }
     }
     for (int v = 0; v < nv; ++v) _mm256_storeu_si256((__m256i *)(accout + 16 * v), acc[v]);
@@ -805,6 +808,10 @@ static int cab_decode(const qcode *c, const gf *rx, gf *msg, int *score) {
     const cab_ctx *x = c->ctx;
     gf *list[MAXLIST]; int dist[MAXLIST];
     int nl = ag_list_decode(rx, x->x, x->y, x->n, x->m, x->S, x->L, x->delta, x->radius, list, dist, MAXLIST);
+    if (nl < 0) {
+        fprintf(stderr, "CAB list decoder reported an internal error\\n");
+        return 0;
+    }
     int ok = 0, best = -1, ties = 0;
     for (int q = 0; q < nl; ++q) {
         if (best < 0 || dist[q] < dist[best]) { best = q; ties = 0; }
