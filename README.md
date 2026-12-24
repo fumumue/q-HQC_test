@@ -411,3 +411,29 @@ cc -O2 -std=c11 -Wall -Wextra -Wpedantic golay.c -o golay
 ## ライセンス
 
 本リポジトリは GNU General Public License v3.0（GPL-3.0）で公開されています。詳細は [LICENSE](LICENSE) を参照してください。
+
+
+## Prime-field branch: RS/Gao prototype
+
+The `HQC_Prime` branch adds `rs_gao_prime.c`, a first standalone implementation of evaluation Reed–Solomon coding and Gao decoding over a prime field \\(\\mathbb F_p\\).
+
+```sh
+cc -O3 -std=c11 -Wall -Wextra -Wpedantic rs_gao_prime.c -o rs_gao_prime
+./rs_gao_prime --p 10007 --len 1000 --k 200 --errors 400 --seed 1
+```
+
+Options:
+
+| Option | Meaning |
+|---|---|
+| `--p P` | Prime field order (2 to 65521) |
+| `--len N` | RS evaluation length; must satisfy `N <= P` |
+| `--k K` | Message polynomial degree is less than K |
+| `--errors E` | Number of changed RS symbols |
+| `--seed S` | Reproducible experimental seed |
+
+Evaluation points are \\(0,1,\\ldots,N-1\\). The implementation validates primality and the distinct-point condition. Gao decoding is unique decoding, with guaranteed radius \\(\\lfloor(N-K)/2\\rfloor\\); it is not a list decoder.
+
+This file is the prime-field RS/Gao component, not yet the complete RS + repeated-RM concatenated construction. The next integration step is to encode the repeated binary RM(1,m) word, pack its bits into base-\\(2^b\\) symbols with \\(2^b\\le p\\), apply the prime-field RS encoder, then reverse those stages after Gao decoding. The padding rule and all effective lengths must be printed so the rate comparison is unambiguous.
+
+As with the other programs in this repository, this is a reproducible coding-theory experiment, not a cryptographic security claim. Its xorshift generator is for test data only.
