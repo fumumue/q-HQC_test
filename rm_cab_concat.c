@@ -756,7 +756,7 @@ int main(int argc, char **argv) {
     }
     int k = (int)((outer_bits + 11u) / 12u);
     if (k < 1 || k > n / 2) {
-        fprintf(stderr, "packed outer dimension k_AG=%d must be <= N_AG/2=%d\\n", k, n / 2);
+        fprintf(stderr, "packed outer dimension k_AG=%d must be <= N_AG/2=%d\n", k, n / 2);
         return 2;
     }
     rng_state = seed ? seed : 1;
