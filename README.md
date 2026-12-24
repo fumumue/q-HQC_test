@@ -14,6 +14,7 @@ AG符号、Reed–Solomon符号、Reed–Muller符号などを実装し、復号
 | `cab_ag_list_decoder.c` | 同じAG符号に対するGuruswami–Sudan型リスト復号実験。補間と級数根探索を行う |
 | `rs_gao_cli.c` | GF(2^m) 上の評価型Reed–Solomon符号とGao復号 |
 | `rm.c` | RM(1,m) 符号を複数回反復した符号とFWHT復号 |
+| `rm_cab_concat.c` | 反復RM(1,m)を外符号、GF(4096)上のCAB AGリスト復号符号を内符号とする連接符号実験 |
 | `golay.c` | 二元Golay [23,12,7] 符号の系統符号化と、シンドローム表による最大3ビット誤り復号 |
 
 ## 1. AG符号：一意復号
@@ -237,7 +238,62 @@ cc -O3 -march=native -Wall -Wextra rm.c -o rm
 
 このプログラムの誤りは、各座標の符号記号 $+1/-1$ を反転する二元誤りです。RS符号やAG符号のシンボル誤りとはモデルが異なります。
 
-## 5. 二元Golay符号 [23,12,7]
+
+## 5. 連接符号：反復RM + CAB AGリスト復号
+
+### `rm_cab_concat.c`
+
+外符号に反復RM(1,m)、内符号にGF(4096)上のCAB AG符号を使う連接構成です。
+
+1. RM(1,m)の符号語を `multiplicity` 回反復する。
+2. ビット列を12ビットずつGF(4096)シンボルに詰める。最後のシンボルに余りがあれば上位側を0で埋める。
+3. そのシンボル列をAG符号の情報係数として符号化する。
+4. 内側AG符号語にGF(4096)シンボル誤りを加え、CABのGuruswami–Sudan型リスト復号を実行する。
+5. 各リスト候補を12ビット列に戻し、外側RMのFWHT復号でメッセージを判定する。
+
+### ビルド
+
+```sh
+cc -O2 -march=native -std=c11 -fopenmp rm_cab_concat.c -o rm_cab_concat
+```
+
+OpenMPを使わない場合は `-fopenmp` を外してください。AVX2対応CPUでは実行時にSIMDを選択します。無効化する場合：
+
+```sh
+NO_SIMD=1 ./rm_cab_concat 10 3 20000 1000 1
+```
+
+### 実行
+
+```sh
+./rm_cab_concat rm_m multiplicity N_AG symbol_errors [seed] [s] [l] [radius]
+```
+
+例：
+
+```sh
+./rm_cab_concat 10 3 20000 1000 1
+```
+
+| 引数 | 意味 |
+|---|---|
+| `rm_m` | 外符号RM(1,m)のパラメータ（1～20） |
+| `multiplicity` | RM符号語の反復回数 |
+| `N_AG` | 内側AG符号の符号長（最大20224） |
+| `symbol_errors` | 内側AG符号語に加えるGF(4096)シンボル誤り数 |
+| `seed` | 乱数シード |
+| `s`, `l` | AGリスト復号の補間多重度・z次数。0なら自動選択 |
+| `radius` | AGリストに残す最大距離。省略時は `symbol_errors` |
+
+内側AG符号の次元は
+`ceil(2^rm_m * multiplicity / 12)`
+として自動決定します。実装上の条件は `k_AG <= N_AG/2` です。表示される実効二元符号化率は
+`(rm_m+1)/(12*N_AG)`
+です。
+
+**誤り数の単位に注意してください。** `symbol_errors` はGF(4096)シンボル誤りであり、RM側のビット誤り数ではありません。リスト復号候補が得られなければ外符号復号も実行できません。候補が得られた場合は、候補ごとにRM復号結果・外符号整合性・元メッセージとの一致を表示します。
+
+## 6. 二元Golay符号 [23,12,7]
 
 ### `golay.c`
 
