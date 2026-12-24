@@ -49,7 +49,7 @@ static Poly poly_mul_linear(const Poly *a,F root) {
     Poly b=poly_new(a->d+1);
     if(!b.c) return (Poly){-1,NULL};
     for(int i=0;i<=a->d;i++) {
-        b.c[i]=add(b.c[i],mul(a->c[i],root));
+        b.c[i]=sub(b.c[i],mul(a->c[i],root));
         b.c[i+1]=add(b.c[i+1],a->c[i]);
     }
     trim(&b); return b;
@@ -102,7 +102,7 @@ static Poly add_product(const Poly *a,const Poly *q,const Poly *b) {
     Poly z=poly_new(d);if(!z.c)return (Poly){-1,NULL};
     for(int i=0;i<=a->d;i++)z.c[i]=a->c[i];
     for(int i=0;i<=q->d;i++)for(int j=0;j<=b->d;j++)
-        z.c[i+j]=add(z.c[i+j],mul(q->c[i],b->c[j]));
+        z.c[i+j]=sub(z.c[i+j],mul(q->c[i],b->c[j]));
     trim(&z);return z;
 }
 static int exact_div(const Poly *a,const Poly *b,Poly *out) {
