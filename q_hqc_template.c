@@ -80,7 +80,7 @@ static void vadd(int n, gf *r, const gf *a, const gf *b) { for (int i = 0; i < n
 static void ring_mul(int n, gf *r, const gf *a, const gf *b) {
     /* Keep a negative int from becoming a huge size_t in calloc(). */
     if (n <= 0) {
-        fprintf(stderr, "ring_mul: invalid vector length %d\\n", n);
+        fprintf(stderr, "ring_mul: invalid vector length %d\n", n);
         exit(1);
     }
     int na = weightv(n, a), nb = weightv(n, b);
@@ -500,13 +500,13 @@ static void interpolate(const gf *r, const gf *X, const gf *Y, const int *use, i
     for (int c = 0; c < D; ++c) {
         int ln = B[im].len;
         if (ln < 0) {
-            fprintf(stderr, "interpolate: negative polynomial length (%d)\\n", ln);
+            fprintf(stderr, "interpolate: negative polynomial length (%d)\n", ln);
             exit(3);
         }
         while (ln > 0 && !B[im].c[(size_t)(ln - 1) * Dp + c]) --ln;
         size_t ncoeff = ln > 0 ? (size_t)ln : 1u;
         if (ncoeff > SIZE_MAX / sizeof(gf)) {
-            fprintf(stderr, "interpolate: polynomial allocation size overflow\\n");
+            fprintf(stderr, "interpolate: polynomial allocation size overflow\n");
             exit(3);
         }
         res->q[c].len = ln; res->q[c].cap = ln;
