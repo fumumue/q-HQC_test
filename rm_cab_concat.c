@@ -1,7 +1,8 @@
 /*
  * rm_cab_concat.c
  *
- * Concatenated repeated RM(1,m) outer code + CAB AG list-decoded inner code.\n * The CAB AG implementation below is retained as the inner decoder.\n * List decoder (Guruswami-Sudan type, multiplicity s, z-degree l) for the one-point
+ * Concatenated repeated RM(1,m) outer code + CAB AG list-decoded inner code.\n * The CAB AG implementation below is retained as the inner decoder.
+ * List decoder (Guruswami-Sudan type, multiplicity s, z-degree l) for the one-point
  * AG code on  C: y^64 + y = x^5  over GF(2^12)   (genus 126, 20224 affine points).
  *   pole orders at Q_inf: x -> 64, y -> 5, basis y^i x^j (0<=j<=4), weight 5i+64j.
  *   Code: { (f(P_1),..,f(P_N)) : f in L(m Q_inf) },  k = dim = k-th semigroup element m.
@@ -39,6 +40,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include <stdint.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -742,14 +744,19 @@ int main(int argc, char **argv) {
     int S = argc > 6 ? atoi(argv[6]) : 0;
     int L = argc > 7 ? atoi(argv[7]) : 0;
     size_t outer_bits = (size_t)(1u << (rm_m >= 1 && rm_m <= 20 ? rm_m : 1)) * (size_t)(multiplicity > 0 ? multiplicity : 1);
-    int k = (int)((outer_bits + 11u) / 12u);
     int radius = argc > 8 ? atoi(argv[8]) : w;
     if (rm_m < 1 || rm_m > 20 || multiplicity < 1 ||
         outer_bits / (size_t)multiplicity != (size_t)(1u << rm_m) ||
+        outer_bits > (size_t)12 * (MAX_POINTS / 2) ||
         outer_bits > SIZE_MAX / sizeof(int8_t) ||
-        n <= 1 || k < 1 || k > n / 2 || w < 0 || w > n ||
+        n <= 1 || w < 0 || w > n ||
         S < 0 || S > MAXS || L < 0 || L >= MAXL1 || radius < 0 || radius > n) {
         fprintf(stderr, "invalid parameters; require rm_m=1..20, multiplicity>=1, 1<=ceil(2^rm_m*multiplicity/12)<=N_AG/2, 0<=errors<=N_AG\n");
+        return 2;
+    }
+    int k = (int)((outer_bits + 11u) / 12u);
+    if (k < 1 || k > n / 2) {
+        fprintf(stderr, "packed outer dimension k_AG=%d must be <= N_AG/2=%d\\n", k, n / 2);
         return 2;
     }
     rng_state = seed ? seed : 1;
@@ -1023,4 +1030,6 @@ int main(int argc, char **argv) {
             printf("wrote recovered_error.txt (index recovered_E original_E, closest list member)\n");
         }
     }
-    free(outer_code);\n    return (truth >= 0 && rm_best >= 0 && rm_decoded == original_message) ? 0 : 1;\n}
+    free(outer_code);
+    return (truth >= 0 && rm_best >= 0 && rm_decoded == original_message) ? 0 : 1;
+}
