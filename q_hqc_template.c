@@ -104,6 +104,14 @@ static void print_vec_brief(const char *name, int n, const gf *v) {
     if (!shown) printf("(all zero)");
     printf("\n");
 }
+static void print_vec_full(const char *name, int n, const gf *v) {
+    printf("%s[%d] =", name, n);
+    for (int i = 0; i < n; ++i) {
+        if ((i % 12) == 0) printf("\n  ");
+        printf("%03x%s", v[i], (i + 1 == n || (i % 12) == 11) ? "" : " ");
+    }
+    printf("\n");
+}
 
 /* ===================== curve y^64+y=x^5 over GF(4096) (needs GF_BITS=12) ===================== */
 static gf Mcol[12];
@@ -809,7 +817,7 @@ static int cab_decode(const qcode *c, const gf *rx, gf *msg, int *score) {
     gf *list[MAXLIST]; int dist[MAXLIST];
     int nl = ag_list_decode(rx, x->x, x->y, x->n, x->m, x->S, x->L, x->delta, x->radius, list, dist, MAXLIST);
     if (nl < 0) {
-        fprintf(stderr, "CAB list decoder reported an internal error\\n");
+        fprintf(stderr, "CAB list decoder reported an internal error\n");
         return 0;
     }
     int ok = 0, best = -1, ties = 0;
@@ -843,8 +851,9 @@ static void hqc_keygen(const hqc_params *P, hqc_pk *pk, hqc_sk *sk) {
     free(t);
 }
 /* optionally returns the true error E = x*r2 + y*r1 + e for diagnostics (may be NULL) */
-static void hqc_encrypt(const hqc_params *P, const qcode *C, const hqc_pk *pk, const hqc_sk *sk_for_diag,
-                        const gf *m, hqc_ct *ct, gf *E_diag) {
+static void hqc_encrypt(const hqc_params *P, const qcode *C, const hqc_pk *pk,
+                        const gf *m, hqc_ct *ct, gf *r1_diag, gf *r2_diag, gf *e_diag) {
+    /* This is a public-key operation: it receives pk, never the secret key. */
     int n = P->n;
     gf *r1 = vnew(n), *r2 = vnew(n), *e = vnew(n), *t = vnew(n), *cw = vnew(n);
     sample_fixed(n, r1, P->wr1); sample_fixed(n, r2, P->wr2); sample_fixed(n, e, P->we);
@@ -853,12 +862,10 @@ static void hqc_encrypt(const hqc_params *P, const qcode *C, const hqc_pk *pk, c
     ring_mul(n, t, pk->s, r2);                                  /* s*r2 */
     C->encode(C, m, cw);
     for (int i = 0; i < n; i++) ct->v[i] = cw[i] ^ t[i] ^ e[i]; /* v = C(m) + s*r2 + e */
-    if (E_diag && sk_for_diag) {
-        gf *a = vnew(n), *b = vnew(n);
-        ring_mul(n, a, sk_for_diag->x, r2); ring_mul(n, b, sk_for_diag->y, r1);
-        for (int i = 0; i < n; i++) E_diag[i] = a[i] ^ b[i] ^ e[i];
-        free(a); free(b);
-    }
+    /* Optional test harness outputs; they are not part of the ciphertext. */
+    if (r1_diag) memcpy(r1_diag, r1, (size_t)n * sizeof(gf));
+    if (r2_diag) memcpy(r2_diag, r2, (size_t)n * sizeof(gf));
+    if (e_diag)  memcpy(e_diag,  e,  (size_t)n * sizeof(gf));
     free(r1); free(r2); free(e); free(t); free(cw);
 }
 static int hqc_decrypt(const hqc_params *P, const qcode *C, const hqc_sk *sk, const hqc_ct *ct, gf *m_out, int *score) {
@@ -889,6 +896,7 @@ static void usage(const char *prog) {
       "  --s N --l N   GS multiplicity / z-degree; 0 = choose automatically (default)\n"
       "  --m0 N --m1 N first two message symbols 0..4095 (aliases --r2a/--r2b; rest random)\n"
       "  --trials T    run T independent trials, print success rate (default 1)\n"
+      "  --dump-vectors print complete vectors (default: abbreviated output)\n"
       "  --check-curve enumerate all curve points and verify the point count\n"
       "Legacy positional: %s [seed [N [wkey [we [s]]]]]\n", prog, prog);
 }
@@ -905,13 +913,14 @@ int main(int argc, char **argv) {
     unsigned seed = (unsigned)time(NULL);
     long n_arg = 150, wkey = 3, we = 1, wh = 0, s_arg = 0, l_arg = 0, m0a = -1, m1a = -1, trials = 1, k_arg = 2;
     long wx = -1, wy = -1, wr1 = -1, wr2 = -1;
-    int check_curve = 0, positional[5], npos = 0, named = 0;
+    int check_curve = 0, dump_vectors = 0, positional[5], npos = 0, named = 0;
 
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--help") || !strcmp(a, "-h")) { usage(argv[0]); return 0; }
         if (a[0] != '-') { if (npos >= 5) { fprintf(stderr, "Too many positional arguments\n"); return 2; } positional[npos++] = i; continue; }
         if (!strcmp(a, "--check-curve")) { check_curve = 1; named = 1; continue; }
+        if (!strcmp(a, "--dump-vectors")) { dump_vectors = 1; named = 1; continue; }
         if (i + 1 >= argc) { fprintf(stderr, "Missing value for %s\n", a); return 2; }
         const char *v = argv[++i]; long p;
         if      (!strcmp(a, "--seed"))  { if (!parse_int_arg(a, v, 0, 0x7fffffffL, &p)) return 2; seed = (unsigned)p; }
@@ -975,11 +984,19 @@ int main(int argc, char **argv) {
         if (m0a >= 0) { m[0] = (gf)m0a; if (k > 1) m[1] = (gf)m1a; }
         hqc_pk pk; hqc_sk sk; hqc_ct ct;
         gf *E = vnew(P.n), *tmp = vnew(P.n), *cw = vnew(P.n), *t = vnew(P.n), *uy = vnew(P.n);
+        gf *r1dbg = vnew(P.n), *r2dbg = vnew(P.n), *edbg = vnew(P.n);
 
         clock_t c0 = clock();
         hqc_keygen(&P, &pk, &sk);
         clock_t c1 = clock();
-        hqc_encrypt(&P, &C, &pk, &sk, m, &ct, E);
+        hqc_encrypt(&P, &C, &pk, m, &ct, r1dbg, r2dbg, edbg);
+        /* The test harness computes the residual using the private key.
+           The encryption routine itself has no access to x or y. */
+        gf *aerr = vnew(P.n), *berr = vnew(P.n);
+        ring_mul(P.n, aerr, sk.x, r2dbg);
+        ring_mul(P.n, berr, sk.y, r1dbg);
+        for (int i = 0; i < P.n; ++i) E[i] = aerr[i] ^ berr[i] ^ edbg[i];
+        free(aerr); free(berr);
         clock_t c2 = clock();
         int score = 0;
         int ok = hqc_decrypt(&P, &C, &sk, &ct, mrec, &score);
@@ -1001,21 +1018,35 @@ int main(int argc, char **argv) {
             printf("inner code: %s\n  basis x^i y^j (i,j,weight):", C.name);
             for (int j = 0; j < k && j < 12; j++) printf(" (%d,%d,%d)", w_j(cx.wts[j]), w_i(cx.wts[j]), cx.wts[j]);
             printf("%s\n  m=%d, GS s=%d l=%d, Delta<=%ld, guaranteed radius %d (need %d)\n\n", k > 12 ? " ..." : "", cx.m, cx.S, cx.L, cx.delta, cx.tg, tbound);
-            printf("========== PLAINTEXT ==========\nm ="); for (int j = 0; j < k && j < 8; j++) printf(" %03x", m[j]); printf("%s\n\n", k > 8 ? " ..." : "");
+            printf("========== PLAINTEXT ==========\nm =");
+            for (int j = 0; j < k && (dump_vectors || j < 8); j++) printf(" %03x", m[j]);
+            printf("%s\n\n", !dump_vectors && k > 8 ? " ..." : "");
             printf("========== PUBLIC KEY ==========\n"); print_vec_brief("h", P.n, pk.h); print_vec_brief("s", P.n, pk.s);
             printf("\n========== SECRET KEY ==========\n"); print_vec_brief("x", P.n, sk.x); print_vec_brief("y", P.n, sk.y);
             printf("\n========== CIPHERTEXT (u,v) ==========\n"); print_vec_brief("u", P.n, ct.u); print_vec_brief("v", P.n, ct.v);
+            if (dump_vectors) {
+                printf("\n========== FULL VECTORS ==========\n");
+                print_vec_full("h", P.n, pk.h); print_vec_full("s", P.n, pk.s);
+                print_vec_full("x", P.n, sk.x); print_vec_full("y", P.n, sk.y);
+                print_vec_full("u", P.n, ct.u); print_vec_full("v", P.n, ct.v);
+                print_vec_full("E", P.n, E);
+            }
             printf("\nidentity check  t = C(m) + E : %s\n", ident ? "PASS" : "FAIL");
             printf("residual weight(E) = %d / %d\n\n", wE, P.n);
             printf("========== DECRYPTION ==========\n");
             printf("original  m ="); for (int j = 0; j < k && j < 8; j++) printf(" %03x", m[j]); printf("\n");
-            if (ok) { printf("recovered m ="); for (int j = 0; j < k && j < 8; j++) printf(" %03x", mrec[j]); printf("  (agreement=%d/%d)\n", score, P.n); }
+            if (ok) {
+                printf("recovered m =");
+                for (int j = 0; j < k && (dump_vectors || j < 8); j++) printf(" %03x", mrec[j]);
+                printf("%s  (agreement=%d/%d)\n", !dump_vectors && k > 8 ? " ..." : "", score, P.n);
+            }
             else printf("recovered m = (not uniquely recovered)\n");
             printf("match: %s\n", match ? "PASS" : "FAIL");
             printf("time: keygen %.3fs  encrypt %.3fs  decrypt %.3fs\n", t_kg, t_enc, t_dec);
             if (!ident) match = 0;
         }
         free(m); free(mrec); free(E); free(tmp); free(cw); free(t); free(uy);
+        free(r1dbg); free(r2dbg); free(edbg);
         hqc_free(&pk, &sk, &ct);
         if (verbose) return match ? 0 : 1;
     }
