@@ -990,6 +990,7 @@ int main(int argc, char **argv) {
         hqc_keygen(&P, &pk, &sk);
         clock_t c1 = clock();
         hqc_encrypt(&P, &C, &pk, m, &ct, r1dbg, r2dbg, edbg);
+        clock_t c2 = clock(); /* stop timing before test-only residual reconstruction */
         /* The test harness computes the residual using the private key.
            The encryption routine itself has no access to x or y. */
         gf *aerr = vnew(P.n), *berr = vnew(P.n);
@@ -997,7 +998,6 @@ int main(int argc, char **argv) {
         ring_mul(P.n, berr, sk.y, r1dbg);
         for (int i = 0; i < P.n; ++i) E[i] = aerr[i] ^ berr[i] ^ edbg[i];
         free(aerr); free(berr);
-        clock_t c2 = clock();
         int score = 0;
         int ok = hqc_decrypt(&P, &C, &sk, &ct, mrec, &score);
         clock_t c3 = clock();
