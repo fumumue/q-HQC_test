@@ -1,0 +1,20 @@
+name: q-HQC template build and smoke test
+
+on:
+  push:
+    branches: [work/q-hqc-template-review]
+  workflow_dispatch:
+
+jobs:
+  build-and-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install compiler
+        run: sudo apt-get update && sudo apt-get install -y gcc
+      - name: Build
+        run: gcc -O2 -std=gnu11 -fopenmp -Wall -Wextra -o q_hqc_template q_hqc_template.c -lm
+      - name: Help output
+        run: ./q_hqc_template --help
+      - name: Zero-residual end-to-end test
+        run: ./q_hqc_template --seed 1 --N 150 --k 2 --wx 0 --wy 0 --wr1 0 --wr2 0 --we 0 --m0 0x123 --m1 0x456
