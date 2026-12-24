@@ -73,16 +73,13 @@ static uint32_t syndrome(uint32_t word)
 /* Encode a 12-bit message as a 23-bit cyclic Golay codeword. */
 static uint32_t golay_encode(uint32_t message)
 {
-    uint32_t codeword = 0;
-    unsigned i;
+    uint32_t shifted_message;
 
     message &= GOLAY_MSG_MASK;
-    for (i = 0; i < GOLAY_K; ++i) {
-        if ((message & (UINT32_C(1) << i)) != 0u) {
-            codeword ^= GOLAY_GEN << i;
-        }
-    }
-    return codeword & GOLAY_WORD_MASK;
+    shifted_message = message << (GOLAY_N - GOLAY_K);
+
+    /* Systematic cyclic encoding: c(x) = x^11 m(x) + remainder. */
+    return (shifted_message ^ syndrome(shifted_message)) & GOLAY_WORD_MASK;
 }
 
 /* Insert one correctable error pattern into the syndrome table. */
