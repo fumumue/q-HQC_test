@@ -115,13 +115,19 @@ static F eval(const Poly *a,F x) {
     F z=0;for(int i=a->d;i>=0;i--)z=add(mul(z,x),a->c[i]);return z;
 }
 static int is_prime(uint32_t n) {
-    if(n<2)return 0;if((n&1u)==0)return n==2;
-    for(uint32_t d=3;(uint64_t)d*d<=n;d+=2)if(n%d==0)return 0;
+    if (n < 2) return 0;
+    if ((n & 1u) == 0) return n == 2;
+    for (uint32_t d = 3; (uint64_t)d * d <= n; d += 2)
+        if (n % d == 0) return 0;
     return 1;
 }
-static int parse_u32(const char *s,uint32_t *v) {
-    char *e=NULL;errno=0;unsigned long z=strtoul(s,&e,0);
-    if(errno||!s[0]||!e||*e||z>UINT32_MAX)return 0;*v=(uint32_t)z;return 1;
+static int parse_u32(const char *s, uint32_t *v) {
+    char *e = NULL;
+    errno = 0;
+    unsigned long z = strtoul(s, &e, 0);
+    if (errno || !s[0] || !e || *e || z > UINT32_MAX) return 0;
+    *v = (uint32_t)z;
+    return 1;
 }
 static void usage(const char *p) {
     printf("Usage: %s --p PRIME --len N --k K --errors E [--seed S]\n"
