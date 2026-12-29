@@ -32,6 +32,7 @@
  *    ./fujiyama_pke4 --verify [回数]        式・重み・復号の検証 (既定 100 回)
  *    ./fujiyama_pke4 --dfr [回数]           復号失敗の有無を調べる (既定 1000000 回)
  *    オプション: -m 平文バイト数  -nh 環の次数  -wx -wy -wr1 -wr2 -we (疎多項式の重み)
+ *    N, K, T は global-p.h / struct.h 側で設定し、コマンドラインでは変更しない。
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,7 +46,7 @@
 
 #define NCAP ((K - 1) / 2) /* 位置0を除いた K-1 個のシンドロームで訂正できる最大重み */
 #define SPMAX 256
-#define PT_MAX NCAP
+#define PT_MAX 190
 
 typedef struct
 {
@@ -76,12 +77,11 @@ typedef struct
     hq_sp x; /* 検証用に保持 (復号には不要) */
 } hq_sk;
 
-
-typedef struct {
+typedef struct
+{
     unsigned short s1[K]; /* s1 = H v */
     unsigned short u[N];  /* u = r1 + h*r2 */
 } hq_ct;
-
 
 typedef struct
 { /* 検証用の内部値 */
@@ -89,7 +89,6 @@ typedef struct
     unsigned short m[N];
     unsigned short v[N];
 } hq_dbg;
-
 
 /* ------------------------------------------------------------------ */
 /* 乱数                                                                */
@@ -231,6 +230,16 @@ static int hq_weight(const unsigned short *a)
     return w;
 }
 
+/* 指定区間 [begin, begin+len) の非零要素数 */
+static int hq_weight_range(const unsigned short *a, int begin, int len)
+{
+    int w = 0;
+    for (int i = begin; i < begin + len; i++)
+        if (a[i] != 0)
+            w++;
+    return w;
+}
+
 /* ------------------------------------------------------------------ */
 /* シンドローム H v  (定義式 S(x) = sum v_j/(x-a_j) mod g, 係数 K 個)  */
 /* ------------------------------------------------------------------ */
@@ -365,71 +374,25 @@ static int hq_decode(const unsigned short *S, unsigned short *err)
     return hq_weight(err);
 }
 
-
-static int compare_positions(const void *a, const void *b)
+/* ------------------------------------------------------------------ */
+/* 平文 <-> 疎ベクトル m : 位置 NH.. に (バイト+1) を直接置く */
+static void hq_make_m(const unsigned char *pt, unsigned short *m)
 {
-    unsigned short x = *(const unsigned short *)a;
-    unsigned short y = *(const unsigned short *)b;
-    return (x > y) - (x < y);
-}
-
-/*
- * 平文 pt (pt_len バイト) を位置 NH..N-1 の中からランダムに選んだ
- * pt_len 個の位置へ、順序を保って置く (値 = バイト+1 なので必ず非0)。
- * 位置の選択には暗号用の乱数 rnd_range を使う。
- * 戻り値: 0 成功 / -1 失敗
- */
-static int hq_make_m(const unsigned char *pt, unsigned short *m)
-{
-    int start = par.nh;
-    int available = N - start;
-    int t = par.pt_len;
-
-    if (!pt || !m || t < 0 || t > available)
-        return -1;
     memset(m, 0, N * sizeof *m);
-
-    int *pool = malloc((size_t)available * sizeof *pool);
-    unsigned short *pos = malloc((size_t)(t > 0 ? t : 1) * sizeof *pos);
-    if (!pool || !pos)
-    {
-        free(pool);
-        free(pos);
-        return -1;
-    }
-    for (int i = 0; i < available; i++)
-        pool[i] = start + i;
-    /* Fisher-Yates (先頭 t 個だけ確定すれば十分) */
-    for (int i = 0; i < t; i++)
-    {
-        int j = i + rnd_range(available - i);
-        int tmp = pool[i];
-        pool[i] = pool[j];
-        pool[j] = tmp;
-        pos[i] = (unsigned short)pool[i];
-    }
-    qsort(pos, (size_t)t, sizeof *pos, compare_positions);
-    for (int i = 0; i < t; i++)
-        m[pos[i]] = (unsigned short)(pt[i] + 1);
-
-    free(pos);
-    free(pool);
-    return 0;
+    for (int i = 0; i < par.pt_len; i++)
+        m[par.nh + i] = (unsigned short)(pt[i] + 1);
 }
 
-/* 復号した誤りの位置 NH..N-1 の非0成分を位置順に読み出す。成功 1 / 失敗 0 */
 static int hq_read_m(const unsigned short *err, unsigned char *pt)
 {
-    int count = 0;
-    for (int j = par.nh; j < N; j++)
+    for (int i = 0; i < par.pt_len; i++)
     {
-        if (!err[j])
-            continue;
-        if (count >= par.pt_len || err[j] > 256)
+        int v = err[par.nh + i];
+        if (v < 1 || v > 256)
             return 0;
-        pt[count++] = (unsigned char)(err[j] - 1);
+        pt[i] = (unsigned char)(v - 1);
     }
-    return count == par.pt_len;
+    return 1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -457,22 +420,17 @@ static int hq_load_pk(const hq_pk *pk)
     return hq_tables();
 }
 
-static int hq_encrypt(const hq_pk *pk, const unsigned char *pt, hq_ct *ct, hq_dbg *dbg)
+static void hq_encrypt(const hq_pk *pk, const unsigned char *pt, hq_ct *ct, hq_dbg *dbg)
 {
     static hq_dbg local;
     hq_dbg *d = dbg ? dbg : &local;
     unsigned short r1d[N], hr2[N], sr2[N], ed[N], t1[N];
 
-    if (!hq_load_pk(pk))
-        return -1;
+    hq_load_pk(pk);
     hq_sp_random(&d->r1, par.wr1);
     hq_sp_random(&d->r2, par.wr2);
     hq_sp_random(&d->e, par.we);
-    if (hq_make_m(pt, d->m) != 0)
-    {
-        fprintf(stderr, "[ENC] hq_make_m failed\n");
-        return -1;
-    }
+    hq_make_m(pt, d->m);
 
     /* u = r1 + h*r2 */
     hq_sp_dense(&d->r1, r1d);
@@ -487,7 +445,6 @@ static int hq_encrypt(const hq_pk *pk, const unsigned char *pt, hq_ct *ct, hq_db
 
     /* s1 = H v */
     hq_synd(d->v, ct->s1);
-    return 0;
 }
 
 /* 成功 1 / 失敗 0。err_out(N個)に復号した誤りを返す(NULL可) */
@@ -509,8 +466,7 @@ static int hq_decrypt(const hq_pk *pk, const hq_sk *sk, const hq_ct *ct,
         memcpy(err_out, err, sizeof err);
     if (w < 0)
         return 0;
-
-    return hq_read_m(err, pt);     
+    return hq_read_m(err, pt);
 }
 
 /* ------------------------------------------------------------------ */
@@ -569,8 +525,7 @@ static void hq_verify(int trials)
         for (int i = 0; i < par.pt_len; i++)
             pt[i] = (unsigned char)rnd_range(256);
         hq_keygen(&pk, &sk);
-        if (hq_encrypt(&pk, pt, &ct, &dbg) != 0)
-            continue;
+        hq_encrypt(&pk, pt, &ct, &dbg);
 
         /* 真の誤り = x*r2 - r1*y + e + m */
         hq_sp_dense(&sk.x, xd);
@@ -718,6 +673,29 @@ static void print_usage(const char *prog)
     printf("  -h, --help     このヘルプ\n");
 }
 
+/* 平文・暗号文を確認用に表示する。係数ベクトルは全要素を表示する。 */
+static void print_bytes_hex(const char *label, const unsigned char *v, size_t n)
+{
+    printf("%s (%zu byte, hex):", label, n);
+    for (size_t i = 0; i < n; i++)
+    {
+        if (i % 16 == 0) printf("\n  ");
+        printf("%02X ", (unsigned int)v[i]);
+    }
+    printf("\n");
+}
+
+static void print_u16_vector(const char *label, const unsigned short *v, int n)
+{
+    printf("%s (length=%d):", label, n);
+    for (int i = 0; i < n; i++)
+    {
+        if (i % 12 == 0) printf("\n  [%d] ", i);
+        printf("%u ", (unsigned int)v[i]);
+    }
+    printf("\n");
+}
+
 static int need_int(int argc, char **argv, int *i, int *out)
 {
     if (*i + 1 >= argc)
@@ -802,22 +780,50 @@ int main(int argc, char **argv)
     static hq_pk pk;
     static hq_sk sk;
     static hq_ct ct;
-    unsigned char pt[PT_MAX] = {0}, dec[PT_MAX + 1] = {0};
-    size_t ml = strlen(msg);
-    memcpy(pt, msg, ml > (size_t)par.pt_len ? (size_t)par.pt_len : ml);
+    unsigned char pt[PT_MAX] = {0}, dec[PT_MAX] = {0};
+    unsigned short recovered[N];
+    size_t input_len = strlen(msg);
+    size_t copied_len = input_len > (size_t)par.pt_len ? (size_t)par.pt_len : input_len;
+    memcpy(pt, msg, copied_len);
 
-    printf("N=%d K=%d T=%d NCAP=%d NH=%d  平文 %d バイト, 雑音重み上限 %d\n", N, K, T, NCAP, par.nh,
-           par.pt_len, par.wx * par.wr2 + par.wr1 * par.wy + par.we);
+    printf("固定パラメータ: N=%d K=%d T=%d NCAP=%d\n", N, K, T, NCAP);
+    printf("実行時パラメータ: NH=%d, 平文ベクトル長=%d, 重み(wx,wy,wr1,wr2,we)=(%d,%d,%d,%d,%d)\n",
+           par.nh, par.pt_len, par.wx, par.wy, par.wr1, par.wr2, par.we);
+    printf("入力文字列長=%zu byte, 実際にコピーした長さ=%zu byte, 平文領域=%d 要素\n",
+           input_len, copied_len, par.pt_len);
+    print_bytes_hex("[PLAINTEXT INPUT]", pt, copied_len);
+    printf("雑音重み上限=%d, 誤りベクトル重み上限=%d\n",
+           par.wx * par.wr2 + par.wr1 * par.wy + par.we,
+           par.wx * par.wr2 + par.wr1 * par.wy + par.we + par.pt_len);
     hq_keygen(&pk, &sk);
     printf("[KEYGEN] 公開鍵 (g, h, s=x+h*y)  秘密鍵 y (重み %d)\n", sk.y.n);
-    if (hq_encrypt(&pk, pt, &ct, NULL) != 0)
-        return 1;
+    hq_encrypt(&pk, pt, &ct, NULL);
     printf("[ENC] 暗号文 c=(s1,u) = %d + %d 個 (mod %d) 約 %.0f バイト\n", K, par.nh, N,
            (K + par.nh) * 10.14 / 8.0);
+    print_u16_vector("[CIPHERTEXT s1]", ct.s1, K);
+    print_u16_vector("[CIPHERTEXT u]", ct.u, par.nh);
 
     int wt = -1;
-    int ok = hq_decrypt(&pk, &sk, &ct, dec, NULL, &wt);
-    printf("[DEC] %s  復号した誤りの重み=%d (T=%d)  : \"%.*s\"\n", ok ? "OK" : "FAIL", wt, T, par.pt_len, (const char *)dec);
+    int ok = hq_decrypt(&pk, &sk, &ct, dec, recovered, &wt);
+    printf("[DEC] %s  復号した誤りの重み=%d (訂正上限 NCAP=%d)\n",
+           ok ? "OK" : "FAIL", wt, NCAP);
+    if (wt >= 0)
+    {
+        int recovered_total = hq_weight(recovered);
+        int recovered_noise = hq_weight_range(recovered, 0, par.nh);
+        int recovered_plain = hq_weight_range(recovered, par.nh, par.pt_len);
+        printf("[RECOVERED VECTOR] 全長=%d, 非零要素数=%d (重み)\n", N, recovered_total);
+        printf("[RECOVERED VECTOR] 雑音領域[0,%d): 重み=%d\n", par.nh, recovered_noise);
+        printf("[RECOVERED VECTOR] 平文領域[%d,%d): 重み=%d / 長さ=%d\n",
+               par.nh, par.nh + par.pt_len, recovered_plain, par.pt_len);
+    }
     printf("[CHECK] plaintext match = %d\n", ok && memcmp(pt, dec, par.pt_len) == 0);
+    if (ok)
+    {
+        print_bytes_hex("[DECRYPTED PLAINTEXT]", dec, par.pt_len);
+        printf("[DECRYPTED PLAINTEXT TEXT] \"%.*s\"\n", par.pt_len, dec);
+        printf("[OUTPUT] 復元平文領域長=%d byte, 入力文字列の実長=%zu byte\n",
+               par.pt_len, input_len);
+    }
     return 0;
 }

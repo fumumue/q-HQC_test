@@ -1314,34 +1314,6 @@ static void dump_error_vectors(const char *tag, vec err_total, vec e_est, const 
     }
 }
 
-/* ---- 誤り数の設定 ----
- * 誤り数は「疎多項式の重み」で決まります。
- *   wt(err) <= WX*WR2 + WR1*WY + WE   (x*r2 - r1*y + e の重み上限)
- * これが T を超えると bm_itr が復号できません(T は global-p.h、通常 K/2)。
- * 誤りを増やしたいときは K を増やして T=K/2 を大きくし、
- * かつ下の重みを T 以下になるように設定してください。
- *
- * NERR > 0 のときは HQC 構造を使わず、ちょうど NERR 個の
- * ランダムな誤りを直接注入してデコーダ単体を試します(NERR <= T)。
- */
-#ifndef WX
-#define WX 6
-#endif
-#ifndef WY
-#define WY 6
-#endif
-#ifndef WR1
-#define WR1 5
-#endif
-#ifndef WR2
-#define WR2 5
-#endif
-#ifndef WE
-#define WE 6
-#endif
-#ifndef NERR
-#define NERR 0
-#endif
 
 /* ちょうど nerr 個の非零誤り(値は 1..N-1)を注入 */
 static vec rand_error_vec(int nerr)
