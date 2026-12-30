@@ -1527,6 +1527,100 @@ unsigned short mltn2(int exp, int base)
 }
 
 
+
+
+/* Modular exponentiation */
+static uint64_t mod_pow(uint64_t base, uint64_t exp)
+{
+    __uint128_t result = 1;
+    __uint128_t b = base % PRIME;
+
+    while (exp != 0) {
+        if (exp & 1)
+            result = (result * b) % PRIME;
+
+        b = (b * b) % PRIME;
+        exp >>= 1;
+    }
+
+    return (uint64_t)result;
+}
+
+/* y = x^5 mod p */
+uint64_t pow5(uint64_t x)
+{
+    return mod_pow(x, 5);
+}
+
+/* x = y^(1/5) mod p */
+uint64_t pow5_inv(uint64_t y)
+{
+    return mod_pow(y, INV5);
+}
+
+
+#include <stdint.h>
+#include <stddef.h>
+
+/*
+ * b: 1要素あたりのビット数
+ * k: 要素数
+ * src: 入力配列
+ * packed: パッキング結果
+ *
+ * 成功: 1
+ * 失敗: 0
+ */
+int pack64(const uint64_t *src, unsigned b,
+           unsigned k, uint64_t *packed)
+{
+    if (!src || !packed || b == 0 || b > 64 ||
+        k == 0 || (uint64_t)b * k > 64)
+        return 0;
+
+    uint64_t mask =
+        (b == 64) ? UINT64_MAX :
+        ((UINT64_C(1) << b) - 1);
+
+    uint64_t result = 0;
+
+    for (unsigned i = 0; i < k; i++) {
+        if (src[i] > mask)
+            return 0;
+
+        result |= src[i] << (i * b);
+    }
+
+    *packed = result;
+    return 1;
+}
+
+/*
+ * packed: パッキング済み64ビット値
+ * b: 1要素あたりのビット数
+ * k: 要素数
+ * dst: 分解先配列
+ */
+int unpack64(uint64_t packed, unsigned b,
+             unsigned k, uint64_t *dst)
+{
+    if (!dst || b == 0 || b > 64 ||
+        k == 0 || (uint64_t)b * k > 64)
+        return 0;
+
+    uint64_t mask =
+        (b == 64) ? UINT64_MAX :
+        ((UINT64_C(1) << b) - 1);
+
+    for (unsigned i = 0; i < k; i++) {
+        dst[i] = (packed >> (i * b)) & mask;
+    }
+
+    return 1;
+}
+
+
+
 /* 暗号化 (秘密鍵 g を使用): 平文 m[PT_LEN] -> s[K]  (s = 定義式シンドローム) */
 static void sk_encrypt(const unsigned char m[PT_LEN], unsigned short s[K])
 {
@@ -1535,7 +1629,7 @@ static void sk_encrypt(const unsigned char m[PT_LEN], unsigned short s[K])
 
     for (int i = 0; i < PT_LEN; i++)
         v[1 + i] = ainv(mltn2(5, (unsigned short)(m[i] + 1)), MOD);
-
+    
     for (int c = 0; c < RND_LEN;)
     {
         int p = N / 2 + rnd_range(N - N / 2);    /* 後半のランダム位置 */
@@ -1545,6 +1639,7 @@ static void sk_encrypt(const unsigned char m[PT_LEN], unsigned short s[K])
             c++;
         }
     }
+    pack64((const uint64_t *)v, 16, N / 4, (uint64_t *)v); /* 4bit/要素でパック */
     synd_goppa(v, gpoly, K, s);
 }
 
@@ -1567,7 +1662,7 @@ static int sk_decrypt(const unsigned short s[K], unsigned char pt[PT_LEN])
 {
     vec raw = {0}, sv = {0};
     unsigned short T_[K];
-
+    pack64((const uint64_t *)s, 16, K / 4, (uint64_t *)T_); /* 4bit/要素でパック */
     synd_to_raw(s, T_);
     for (int i = 0; i < K; i++)
     {

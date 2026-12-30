@@ -13,6 +13,10 @@
 #define T (K / 2) // weight of error vector
 #define MOD 4099 // prime modulus for polynomial coefficients
 
+#define PRIME UINT64_C(18446744073709551557)
+#define INV5  UINT64_C(7378697629483820623)
+
+
 /* ---- 誤り数の設定 ----
  * 誤り数は「疎多項式の重み」で決まります。
  *   wt(err) <= WX*WR2 + WR1*WY + WE   (x*r2 - r1*y + e の重み上限)
