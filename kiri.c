@@ -21,17 +21,17 @@ typedef struct
     int pt_len;     /* メッセージ長 */
     int err_wt;     /* エラーの重み (ランダム誤り数) */
     const char *msg;
-} pke_opt;
+} sk_opt;
 
 
-static pke_opt g_opt = {
+static sk_opt g_opt = {
     .prime  = N,
     .dim    = K,
     .k_deg  = K,
     .t_cap  = T,
     .pt_len = T/2,
     .err_wt = T/2,
-    .msg    = "Hello, Niederreiter PKE!"
+    .msg    = "Hello, Goppa secret-key cipher!"
 };
 
 unsigned short g[K + 1] = {0};
@@ -1440,21 +1440,27 @@ void verify_full_decoding(void)
 }
 
 /* =====================================================================
- *  Goppa 多項式の定義式だけで作る Niederreiter 型 PKE (検査行列なし)
+ *  Goppa 多項式の定義式だけで作る【秘密鍵暗号】 (検査行列なし)
+ *
+ *  ※ これは公開鍵暗号 (PKE) ではない。鍵は Goppa 多項式 g(x) ただ 1 つで、
+ *    暗号化も復号も同じ g を使う (共通鍵方式)。g を知っている者は誰でも
+ *    暗号化も復号もできるので、g は絶対に公開しないこと。
+ *    安全性の評価・証明はなく、実用には使えない (実験用)。
  *
  *  誤りベクトル v (長さ N, 位置 a_j = j):
  *    前半: 位置 1 .. PT_LEN      ← 平文 PT_LEN 個 (byte+1 = 1..256)
- *    後半: 位置 N/2 .. N-1 の中のランダムな PT_LEN 個の位置 ← ランダム値 (1..N-1)
- *    合計の誤り重み = 2*PT_LEN
+ *    後半: 位置 N/2 .. N-1 の中のランダムな RND_LEN 個の位置 ← 暗号化ごとに
+ *          新しく選ぶランダム値 (1..N-1)   (RND_LEN = PT_LEN)
+ *    合計の誤り重み = PT_LEN + RND_LEN = 2*PT_LEN
  *  ※ 位置0は Lambda(z)=prod(1-a z) に現れず復号できないので使わない。
  *
- *  鍵     : Goppa 多項式 g(x) (モニック, 次数 K, F_N に根なし)
- *  暗号化 : 定義式
+ *  秘密鍵 : Goppa 多項式 g(x) (モニック, 次数 K, F_N に根なし)
+ *  暗号化 : 秘密鍵 g だけを使い、定義式
  *             S(x) = sum_j v_j / (x - a_j)  mod g(x)
  *           を 1/(x-a) = -(g(x)-g(a)) / ((x-a) g(a))  (mod g) で計算し、
  *           S(x) の係数 s[0..K-1] を暗号文とする (synd_goppa)。行列は一切使わない。
- *  復号   : s[] → 生シンドローム T_m = sum_j v_j a_j^m / g(a_j) へ三角変換
- *           → BM → Chien探索 → Forney → v → 平文 → 再暗号化チェック
+ *  復号   : 同じ秘密鍵 g を使い、s[] → 生シンドローム T_m = sum_j v_j a_j^m / g(a_j)
+ *           へ三角変換 → BM → Chien探索 → Forney → v → 平文 → 再暗号化チェック
  *
  *  条件: 2*PT_LEN <= T (= K/2)  すなわち K >= 4*PT_LEN
  * ===================================================================== */
@@ -1481,8 +1487,8 @@ static unsigned int rnd32(void)
 }
 static int rnd_range(int n) { return (int)(rnd32() % (unsigned int)n); }
 
-/* 鍵生成: F_N の全点で g(a)!=0 となる密なモニック多項式 g (次数 K) */
-static void pke_keygen(void)
+/* 秘密鍵の生成: F_N の全点で g(a)!=0 となる密なモニック多項式 g (次数 K) */
+static void sk_keygen(void)
 {
     for (;;)
     {
@@ -1512,14 +1518,23 @@ static void pke_keygen(void)
     }
 }
 
-/* 暗号化: 平文 m[PT_LEN] -> s[K]  (s = 定義式シンドローム) */
-static void pke_encrypt(const unsigned char m[PT_LEN], unsigned short s[K])
+unsigned short mltn2(int exp, int base)
+{
+    long long res = 1;
+    for (int i = 0; i < exp; i++)
+        res = (res * base) % MOD;
+    return (unsigned short)res%MOD;
+}
+
+
+/* 暗号化 (秘密鍵 g を使用): 平文 m[PT_LEN] -> s[K]  (s = 定義式シンドローム) */
+static void sk_encrypt(const unsigned char m[PT_LEN], unsigned short s[K])
 {
     static unsigned short v[N];
     memset(v, 0, sizeof v);
 
     for (int i = 0; i < PT_LEN; i++)
-        v[1 + i] = (unsigned short)(m[i] + 1);
+        v[1 + i] = ainv(mltn2(5, (unsigned short)(m[i] + 1)), MOD);
 
     for (int c = 0; c < RND_LEN;)
     {
@@ -1547,8 +1562,8 @@ static void synd_to_raw(const unsigned short s[K], unsigned short T_[K])
     }
 }
 
-/* 成功 1 / 失敗 0 */
-static int pke_decrypt(const unsigned short s[K], unsigned char pt[PT_LEN])
+/* 復号 (同じ秘密鍵 g を使用)。成功 1 / 失敗 0 */
+static int sk_decrypt(const unsigned short s[K], unsigned char pt[PT_LEN])
 {
     vec raw = {0}, sv = {0};
     unsigned short T_[K];
@@ -1587,9 +1602,12 @@ static int pke_decrypt(const unsigned short s[K], unsigned char pt[PT_LEN])
     for (int i = 0; i < PT_LEN; i++)
     {
         unsigned short x = e.x[1 + i];
-        if (x < 1 || x > 256)
+        if (x < 1 || x > MOD)
             return 0;
-        pt[i] = (unsigned char)(x - 1);
+        int d = ainv(5, MOD - 1);
+        /* x = y^(-5) なので、ainv(x, MOD) = y^5。それを d 乗すると y に戻る */
+        unsigned short y = mltn2(d, ainv(x, MOD));
+        pt[i] = (unsigned short)(y - 1);
     }
     return 1;
 }
@@ -1608,19 +1626,19 @@ int main2(int argc, char **argv)
     }
 
     unsigned char pt[PT_LEN] = {0}, dec[PT_LEN] = {0};
-    const char *msg = (argc > 1) ? argv[1] : "Hello, Niederreiter PKE!";
+    const char *msg = (argc > 1) ? argv[1] : "Hello, Goppa secret-key cipher!";
     size_t ml = strlen(msg);
     memcpy(pt, msg, ml > PT_LEN ? PT_LEN : ml);
 
     printf("N=%d K=%d T=%d  PT_LEN=%d RND_LEN=%d (誤り重み %d)\n", N, K, T, PT_LEN, RND_LEN, PT_LEN + RND_LEN);
-    pke_keygen();
-    printf("[KEYGEN] done\n");
+    sk_keygen();
+    printf("[KEYGEN] 秘密鍵 g (次数 %d) を生成 (暗号化・復号に同じ g を使う共通鍵方式)\n", K);
 
     static unsigned short s[K];
-    pke_encrypt(pt, s);
+    sk_encrypt(pt, s);
     printf("[ENC] ciphertext = %d symbols (mod %d)\n", K, N);
 
-    int ok = pke_decrypt(s, dec);
+    int ok = sk_decrypt(s, dec);
     printf("[DEC] %s : \"%.*s\"\n", ok ? "OK" : "FAIL", PT_LEN, dec);
     printf("[CHECK] plaintext match = %d\n", ok && memcmp(pt, dec, PT_LEN) == 0);
     return 0;
@@ -1654,6 +1672,8 @@ static void print_usage(const char *prog)
     printf("  -w WEIGHT    エラーの重み（ランダム誤り数）を指定 (0 <= WEIGHT <= DIM/2)\n");
     printf("  --verify     検証ルートを実行\n");
     printf("  -h, --help   このヘルプを表示\n");
+    printf("注意: Goppa 多項式 g を秘密鍵とする秘密鍵暗号 (公開鍵暗号ではない)。\n");
+    printf("      -p/-n/-k/-m/-w は引数の検査と表示用で、暗号処理は global-p.h の N,K と PT_LEN マクロ固定。\n");
 }
 
 static int parse_int(const char *opt, const char *val, int *out)
@@ -1788,14 +1808,14 @@ int main(int argc, char **argv)
     printf("P=%d N=%d K=%d T=%d  PT_LEN=%d RND_LEN=%d (誤り重み %d)\n",
            g_opt.prime, g_opt.dim, g_opt.k_deg, g_opt.t_cap,
            g_opt.pt_len, g_opt.err_wt, g_opt.pt_len + g_opt.err_wt);
-    pke_keygen();
-    printf("[KEYGEN] done\n");
+    sk_keygen();
+    printf("[KEYGEN] 秘密鍵 g (次数 %d) を生成 (暗号化・復号に同じ g を使う共通鍵方式)\n", K);
 
     static unsigned short s[K];
-    pke_encrypt(pt, s);
+    sk_encrypt(pt, s);
     printf("[ENC] ciphertext = %d symbols (mod %d)\n", g_opt.k_deg, g_opt.prime);
 
-    int ok = pke_decrypt(s, dec);
+    int ok = sk_decrypt(s, dec);
     printf("[DEC] %s : \"%.*s\"\n", ok ? "OK" : "FAIL", g_opt.pt_len, dec);
     printf("[CHECK] plaintext match = %d\n", ok && memcmp(pt, dec, (size_t)g_opt.pt_len) == 0);
 
